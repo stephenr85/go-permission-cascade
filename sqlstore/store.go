@@ -14,6 +14,13 @@
 // made in no team counts in every team. A check that runs in no team counts only assignments made in
 // no team. Membership in a team is holding any role there; the store keeps no teams table.
 //
+// # Grants
+//
+// access_grants holds explicit grants on records: view or manage, allow or deny, to a principal or
+// to a role. A grant to a role applies to whoever holds the role in the team a check runs in. Its
+// grantee type is [RoleGrantee] and its grantee id the role's id, so a principal type must not be
+// named "role". The store is a [cascade.GrantSource]: wire it with [cascade.UseGrants].
+//
 // The store supports SQLite and PostgreSQL. Queries are written with ? placeholders and rebound for
 // PostgreSQL.
 package sqlstore
@@ -131,6 +138,17 @@ func (s *Store) Schema() []string {
 )`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS model_has_roles_unique ON model_has_roles (role_id, model_type, model_id, COALESCE(` + t + `, ''))`,
 		`CREATE INDEX IF NOT EXISTS model_has_roles_model ON model_has_roles (model_type, model_id)`,
+		`CREATE TABLE IF NOT EXISTS access_grants (
+	id ` + id + `,
+	grantable_type VARCHAR(255) NOT NULL,
+	grantable_id VARCHAR(255) NOT NULL,
+	grantee_type VARCHAR(255) NOT NULL,
+	grantee_id VARCHAR(255) NOT NULL,
+	ability VARCHAR(16) NOT NULL CHECK (ability IN ('view', 'manage')),
+	effect VARCHAR(16) NOT NULL CHECK (effect IN ('allow', 'deny')),
+	UNIQUE (grantable_type, grantable_id, grantee_type, grantee_id, ability, effect)
+)`,
+		`CREATE INDEX IF NOT EXISTS access_grants_grantee ON access_grants (grantee_type, grantee_id)`,
 	}
 }
 
@@ -397,7 +415,115 @@ func wrap(op string, err error) error {
 	return fmt.Errorf("sqlstore: %s: %w", op, err)
 }
 
+// RoleGrantee is the grantee type of a grant to a role.
+const RoleGrantee = "role"
+
+func checkGrant(on cascade.Ref, ability cascade.GrantAbility, effect cascade.Effect) error {
+	if on.Type == "" || on.ID == "" {
+		return errors.New("sqlstore: a grant needs a record type and key")
+	}
+	if ability != cascade.GrantView && ability != cascade.GrantManage {
+		return fmt.Errorf("sqlstore: unknown grant ability %q", ability)
+	}
+	if effect != cascade.EffectAllow && effect != cascade.EffectDeny {
+		return fmt.Errorf("sqlstore: unknown grant effect %q", effect)
+	}
+	return nil
+}
+
+func (s *Store) addGrant(ctx context.Context, on cascade.Ref, granteeType, granteeID string, ability cascade.GrantAbility, effect cascade.Effect) error {
+	_, err := s.exec(ctx, `INSERT INTO access_grants (grantable_type, grantable_id, grantee_type, grantee_id, ability, effect)
+VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`, on.Type, on.ID, granteeType, granteeID, string(ability), string(effect))
+	return wrap("grant", err)
+}
+
+func (s *Store) removeGrant(ctx context.Context, on cascade.Ref, granteeType, granteeID string, ability cascade.GrantAbility, effect cascade.Effect) error {
+	_, err := s.exec(ctx, `DELETE FROM access_grants
+WHERE grantable_type = ? AND grantable_id = ? AND grantee_type = ? AND grantee_id = ? AND ability = ? AND effect = ?`,
+		on.Type, on.ID, granteeType, granteeID, string(ability), string(effect))
+	return wrap("remove grant", err)
+}
+
+// Grant gives principal an explicit grant on the record on (its type and key); it does nothing when
+// the grant exists. A grant to a role goes through [Store.GrantRole].
+func (s *Store) Grant(ctx context.Context, on, principal cascade.Ref, ability cascade.GrantAbility, effect cascade.Effect) error {
+	if err := checkGrant(on, ability, effect); err != nil {
+		return err
+	}
+	if principal.Type == RoleGrantee {
+		return fmt.Errorf("sqlstore: grantee type %q is reserved for roles; use GrantRole", RoleGrantee)
+	}
+	return s.addGrant(ctx, on, principal.Type, principal.ID, ability, effect)
+}
+
+// RemoveGrant removes the grant [Store.Grant] gave.
+func (s *Store) RemoveGrant(ctx context.Context, on, principal cascade.Ref, ability cascade.GrantAbility, effect cascade.Effect) error {
+	return s.removeGrant(ctx, on, principal.Type, principal.ID, ability, effect)
+}
+
+// GrantRole gives the role named role usable in team (the team's own role, else a global one) an
+// explicit grant on the record on. It applies to whoever holds that role in the team a check runs
+// in.
+func (s *Store) GrantRole(ctx context.Context, on cascade.Ref, team, role string, ability cascade.GrantAbility, effect cascade.Effect) error {
+	if err := checkGrant(on, ability, effect); err != nil {
+		return err
+	}
+	id, err := s.roleID(ctx, team, role)
+	if err != nil {
+		return wrap("grant", err)
+	}
+	return s.addGrant(ctx, on, RoleGrantee, strconv.FormatInt(id, 10), ability, effect)
+}
+
+// RemoveRoleGrant removes the grant [Store.GrantRole] gave.
+func (s *Store) RemoveRoleGrant(ctx context.Context, on cascade.Ref, team, role string, ability cascade.GrantAbility, effect cascade.Effect) error {
+	id, err := s.roleID(ctx, team, role)
+	if err != nil {
+		return wrap("remove grant", err)
+	}
+	return s.removeGrant(ctx, on, RoleGrantee, strconv.FormatInt(id, 10), ability, effect)
+}
+
+// GrantsFor returns the grants on the records in chain to principal or to a role it holds in the
+// team, in one query. It implements [cascade.GrantSource].
+func (s *Store) GrantsFor(ctx context.Context, principal cascade.Ref, team string, hasTeam bool, chain []cascade.Ref) ([]cascade.Grant, error) {
+	if len(chain) == 0 {
+		return nil, nil
+	}
+	levels := make([]string, len(chain))
+	var args []any
+	for i, r := range chain {
+		levels[i] = "(g.grantable_type = ? AND g.grantable_id = ?)"
+		args = append(args, r.Type, r.ID)
+	}
+	cond, targs := s.teamCounts("mr."+s.team, teamOf(team, hasTeam))
+	q := `SELECT g.grantable_type, g.grantable_id, g.ability, g.effect FROM access_grants g
+WHERE (` + strings.Join(levels, " OR ") + `)
+AND ((g.grantee_type = ? AND g.grantee_id = ?)
+  OR (g.grantee_type = ? AND g.grantee_id IN (
+    SELECT CAST(mr.role_id AS VARCHAR(255)) FROM model_has_roles mr
+    WHERE mr.model_type = ? AND mr.model_id = ? AND ` + cond + `)))`
+	args = slices.Concat(args, []any{principal.Type, principal.ID, RoleGrantee, principal.Type, principal.ID}, targs)
+	rows, err := s.conn(ctx).QueryContext(ctx, s.rebind(q), args...)
+	if err != nil {
+		return nil, wrap("grants", err)
+	}
+	defer rows.Close()
+	var out []cascade.Grant
+	for rows.Next() {
+		var g cascade.Grant
+		var ability, effect string
+		if err := rows.Scan(&g.On.Type, &g.On.ID, &ability, &effect); err != nil {
+			return nil, wrap("grants", err)
+		}
+		g.Ability, g.Effect = cascade.GrantAbility(ability), cascade.Effect(effect)
+		out = append(out, g)
+	}
+	return out, wrap("grants", rows.Err())
+}
+
 var (
 	_ cascade.Permits          = (*Store)(nil)
 	_ cascade.PermissionLister = (*Store)(nil)
+	_ cascade.GrantSource      = (*Store)(nil)
 )

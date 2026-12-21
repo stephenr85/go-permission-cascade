@@ -105,6 +105,7 @@ type Request struct {
 
 	permits Permits
 	held    *heldNames
+	grants  GrantSource
 }
 
 // heldNames is the principal's permission names in the check's team, loaded at most once per check
@@ -168,6 +169,9 @@ type TypeOptions struct {
 	Overrides map[Ability]bool
 	// HideNotFound makes every refusal on a subject of this type [NotFound] rather than [Forbid].
 	HideNotFound bool
+	// Stewardship says whether a record's owner is an inherent steward of it; by default, of a
+	// [Visible] record only.
+	Stewardship Stewardship
 }
 
 // ErrRegistration is wrapped by every error [Gate.Register] and [Gate.Define] return.
@@ -181,6 +185,7 @@ var ErrRegistration = errors.New("cascade: registration")
 // checks may run concurrently with each other and with registration.
 type Gate struct {
 	permits Permits
+	grants  GrantSource
 
 	mu    sync.RWMutex
 	hooks []Hook
@@ -189,9 +194,13 @@ type Gate struct {
 }
 
 // NewGate returns a gate whose rungs ask permits about permissions. permits may be nil, in which
-// case no principal holds any permission.
-func NewGate(permits Permits) *Gate {
-	return &Gate{permits: permits, defs: map[Ability]Definition{}, types: map[string]TypeOptions{}}
+// case no principal holds any permission. Options such as [UseGrants] wire the rest.
+func NewGate(permits Permits, options ...GateOption) *Gate {
+	g := &Gate{permits: permits, defs: map[Ability]Definition{}, types: map[string]TypeOptions{}}
+	for _, o := range options {
+		o(g)
+	}
+	return g
 }
 
 // Before adds a hook run ahead of every check, after the hooks already added.
@@ -230,6 +239,9 @@ func (g *Gate) Register(t Typed, opts TypeOptions) error {
 				ErrRegistration, name, a, StandardAbilities())
 		}
 	}
+	if opts.Stewardship > StewardshipOff {
+		return fmt.Errorf("%w: type %q has an unknown stewardship %d", ErrRegistration, name, opts.Stewardship)
+	}
 	overrides := make(map[Ability]bool, len(opts.Overrides))
 	for a, v := range opts.Overrides {
 		overrides[a] = v
@@ -252,7 +264,7 @@ func (g *Gate) Register(t Typed, opts TypeOptions) error {
 // when a hook, definition, policy or the [Permits] behind them fails; the decision is then
 // [Forbid] and must not be read as an answer.
 func (g *Gate) Check(ctx context.Context, principal *Ref, ability Ability, subject any) (Decision, error) {
-	req := Request{Principal: principal, Ability: ability, Subject: subject, permits: g.permits, held: &heldNames{}}
+	req := Request{Principal: principal, Ability: ability, Subject: subject, permits: g.permits, held: &heldNames{}, grants: g.grants}
 	req.Team, req.HasTeam = TeamFor(ctx, subject)
 
 	g.mu.RLock()

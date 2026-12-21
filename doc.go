@@ -16,8 +16,19 @@
 // answered from class permissions alone and is never asked for its owners. A store that also
 // implements [PermissionLister] is read once per check, however many rungs the check climbs.
 //
-// The package imports only the standard library. Package sqlstore keeps roles and permissions on
-// database/sql (SQLite and PostgreSQL) and implements [Permits].
+// When none of those holds, the shared rung answers. First the inherent steward: on a type with
+// stewardship (see [Stewardship]), a principal among the record's owners manages it with no
+// permission at all. A record with no owners of its own (not [Owned], or an empty owner list) is
+// stewarded by the owners of its nearest [Contained] container that has owners. Then explicit
+// grants from the gate's [GrantSource] ([UseGrants]), to the principal or to a role it holds in the
+// check's team, resolved nearest-wins from the record up through its containers: at the first
+// level with a grant that covers the ability, a deny beats an allow. An allow covers its ability and
+// those below it, a deny its ability and those above it (manage covers view); view asks for view
+// and every other ability for manage. Nothing on this rung ever refuses what the class, instance or
+// owner rung allowed, or the steward: a deny only withholds what the grants would give.
+//
+// The package imports only the standard library. Package sqlstore keeps roles, permissions and
+// grants on database/sql (SQLite and PostgreSQL) and implements [Permits] and [GrantSource].
 //
 // # Principals, records and teams
 //
@@ -47,7 +58,15 @@
 //     One interface covers PHP's three owner shapes (an owner column, a type-and-id pair, an owner
 //     list); an owner matches only when both its type and its id match the principal's.
 //   - Inherent stewardship is one per-type option and governs both the per-record check and the
-//     listing, so an owner's own rows list exactly when their own page opens.
+//     listing, so an owner's own rows list exactly when their own page opens. Its default,
+//     [StewardshipAuto], turns it on for a type whose records are [Visible]; a type that is not, but
+//     whose owners should steward it (PHP's owner traits that declare inherent stewardship), is
+//     registered with [StewardshipOn].
+//   - The grant source is one per gate, wired with [UseGrants], where PHP configures one grant
+//     model. With none wired, grants are inert and the steward still resolves.
+//   - Containers are read through [Contained.CascadeContainers], nearest first, with the check's
+//     context; a failure fails the check with an error. Owners and containers are read at most once
+//     per check.
 //   - The reach resolver receives the record, so a tier can depend on the record's team. The
 //     tenant tier opens a record to members of that record's team.
 //   - A listing reads a record's own tier and its direct grants only; tiers and grants inherited
