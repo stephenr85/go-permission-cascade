@@ -66,7 +66,7 @@ type Grant struct {
 type GrantSource interface {
 	// GrantsFor returns every grant on the records in chain whose grantee is principal or a role
 	// principal holds in the team (none when hasTeam is false: roles held in no team only). The
-	// order of the result does not matter. An error is a failure, never a refusal.
+	// order of the result is not significant. An error is a failure, never a refusal.
 	GrantsFor(ctx context.Context, principal Ref, team string, hasTeam bool, chain []Ref) ([]Grant, error)
 }
 
