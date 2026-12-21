@@ -44,7 +44,8 @@
 // as a condition for the host's own SELECT ([sqlstore.Store.Condition]).
 //
 // The package imports only the standard library. Package sqlstore keeps roles, permissions and
-// grants on database/sql (SQLite and PostgreSQL) and implements [Permits] and [GrantSource].
+// grants on database/sql (SQLite and PostgreSQL) and implements [Permits] and [GrantSource]. Package
+// laravel binds both to a Laravel for Go application; it alone imports go.laravel.com.
 //
 // # Principals, records and teams
 //
