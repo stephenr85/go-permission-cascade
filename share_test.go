@@ -15,7 +15,10 @@ import (
 type vault struct {
 	id, owner, tier string
 	parent          *vault
+	team            string // its own team, if any
 }
+
+func (v *vault) CascadeTeam() (string, bool) { return v.team, v.team != "" }
 
 func (v *vault) CascadeType() string { return "vault" }
 func (v *vault) CascadeKey() string  { return v.id }

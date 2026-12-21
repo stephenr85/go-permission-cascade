@@ -3,8 +3,10 @@ package cascade
 import "context"
 
 // Visible is a record that carries a reach tier: CascadeTier returns its own tier, "" meaning it
-// inherits its container's. A type whose records are Visible has inherent stewardship unless its
-// options say otherwise. (The tier itself is not consulted yet.)
+// inherits its container's. Its effective tier is its own, else that of its nearest [Contained]
+// container that is Visible and has one, else "". The cascade hands the effective tier to the
+// [ReachResolver]; a record that is not Visible has no tier step. A type whose records are Visible
+// has inherent stewardship unless its options say otherwise.
 type Visible interface {
 	CascadeTier() string
 }
@@ -92,10 +94,19 @@ func grantFor(action string) GrantAbility {
 	return GrantManage
 }
 
-// resolveGrants walks chain nearest first. At each level a deny covering need refuses, else an
-// allow covering it allows, else the walk goes on. An allow covers its rank and below; a deny its
-// rank and above.
-func resolveGrants(chain []Ref, grants []Grant, need GrantAbility) bool {
+// grantResult is what the grants decide: nothing, allow or deny.
+type grantResult uint8
+
+const (
+	grantNone grantResult = iota
+	grantAllow
+	grantDeny
+)
+
+// resolveGrants walks chain nearest first. The first level with a grant covering need decides: a
+// deny there refuses, else an allow allows. With no such level the grants decide nothing. An allow
+// covers its rank and below; a deny its rank and above.
+func resolveGrants(chain []Ref, grants []Grant, need GrantAbility) grantResult {
 	for _, level := range chain {
 		allowed := false
 		for _, g := range grants {
@@ -105,7 +116,7 @@ func resolveGrants(chain []Ref, grants []Grant, need GrantAbility) bool {
 			switch g.Effect {
 			case EffectDeny:
 				if rank(g.Ability) <= rank(need) {
-					return false
+					return grantDeny
 				}
 			case EffectAllow:
 				if rank(g.Ability) >= rank(need) {
@@ -114,8 +125,8 @@ func resolveGrants(chain []Ref, grants []Grant, need GrantAbility) bool {
 			}
 		}
 		if allowed {
-			return true
+			return grantAllow
 		}
 	}
-	return false
+	return grantNone
 }

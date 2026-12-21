@@ -17,17 +17,19 @@ import "context"
 //     (a) the principal is the record's inherent steward (see [Stewardship]): an owner of the
 //     record, or, when the record has no owner of its own, of its nearest container ([Contained])
 //     that has one;
-//     (b) the nearest explicit grant ([GrantSource]), walking the record then its containers: at
-//     each level a deny covering the ability refuses, else an allow covering it allows, else the
-//     walk goes on. [View] asks for a view grant; every other ability for manage;
-//     (c) the reach tier (not yet wired: refuses).
+//     (b) the nearest explicit grant ([GrantSource]), walking the record then its containers: the
+//     first level with a grant covering the ability decides, a deny there refusing and an allow
+//     allowing. [View] asks for a view grant; every other ability for manage;
+//     (c) when no grant decided, the record's effective reach tier (see [Visible]), handed to the
+//     [ReachResolver]. A record that is not Visible has no tier step.
 //
-// Rung 4 is additive: a deny there ends the grant walk and nothing else, so it never refuses a
+// Rung 4 is additive: a deny there refuses rung 4 alone, the tier included, so it never refuses a
 // principal that rungs 1 to 3 or a steward allow.
 //
 // A subject that is not a persisted record (a [Type], or a record that is not saved) is judged by
-// rung 1 alone, so a prototype can never borrow an owner, an instance permission or a grant. A
-// guest skips rungs 1 to 3 and 4(a) and (b).
+// rung 1 alone, so a prototype can never borrow an owner, an instance permission, a grant or a
+// tier; a guest, who holds no permission, is refused it. A guest skips rungs 1 to 3 and 4(a) and
+// (b), and reaches only the tier of a persisted record.
 func NewCascade(opts TypeOptions) Policy {
 	return cascadePolicy{opts: opts}
 }
@@ -105,16 +107,30 @@ func (p cascadePolicy) shared(ctx context.Context, req Request, c *chain, action
 		if err != nil {
 			return Forbid, err
 		}
-		if resolveGrants(levels, grants, grantFor(action)) {
+		switch resolveGrants(levels, grants, grantFor(action)) {
+		case grantAllow:
 			return Allow, nil
+		case grantDeny:
+			return Forbid, nil
 		}
 	}
 	return p.reach(ctx, req, c, action)
 }
 
-// reach is rung 4(c), the reach tier. It refuses until tiers are wired.
-func (p cascadePolicy) reach(context.Context, Request, *chain, string) (Decision, error) {
-	return Forbid, nil
+// reach is rung 4(c), the reach tier.
+func (p cascadePolicy) reach(ctx context.Context, req Request, c *chain, action string) (Decision, error) {
+	if req.reach == nil {
+		return Forbid, nil
+	}
+	tier, visible, err := c.tier(ctx)
+	if err != nil || !visible {
+		return Forbid, err
+	}
+	ok, err := req.reach.Grants(ctx, tier, grantFor(action), req.Principal, c.rec)
+	if err != nil {
+		return Forbid, err
+	}
+	return Decide(ok), nil
 }
 
 func (p cascadePolicy) stewardship(rec Record) bool {
@@ -187,6 +203,30 @@ func (c *chain) stewards(ctx context.Context) ([]Ref, error) {
 		}
 	}
 	return nil, nil
+}
+
+// tier returns the record's effective tier: its own, else that of its nearest Visible container
+// that has one. visible is false when the record is not [Visible].
+func (c *chain) tier(ctx context.Context) (tier string, visible bool, err error) {
+	v, ok := c.rec.(Visible)
+	if !ok {
+		return "", false, nil
+	}
+	if t := v.CascadeTier(); t != "" {
+		return t, true, nil
+	}
+	containers, err := c.containersOf(ctx)
+	if err != nil {
+		return "", true, err
+	}
+	for _, r := range containers {
+		if v, ok := r.(Visible); ok {
+			if t := v.CascadeTier(); t != "" {
+				return t, true, nil
+			}
+		}
+	}
+	return "", true, nil
 }
 
 // levels returns the record then its containers, as grant subjects.

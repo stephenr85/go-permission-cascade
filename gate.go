@@ -106,6 +106,7 @@ type Request struct {
 	permits Permits
 	held    *heldNames
 	grants  GrantSource
+	reach   ReachResolver
 }
 
 // heldNames is the principal's permission names in the check's team, loaded at most once per check
@@ -172,6 +173,9 @@ type TypeOptions struct {
 	// Stewardship says whether a record's owner is an inherent steward of it; by default, of a
 	// [Visible] record only.
 	Stewardship Stewardship
+	// Reach gives this type's reach tiers their meaning; nil means the gate's (see [UseReach] and
+	// [DefaultReach]).
+	Reach ReachResolver
 }
 
 // ErrRegistration is wrapped by every error [Gate.Register] and [Gate.Define] return.
@@ -186,6 +190,7 @@ var ErrRegistration = errors.New("cascade: registration")
 type Gate struct {
 	permits Permits
 	grants  GrantSource
+	reach   ReachResolver
 
 	mu    sync.RWMutex
 	hooks []Hook
@@ -194,11 +199,15 @@ type Gate struct {
 }
 
 // NewGate returns a gate whose rungs ask permits about permissions. permits may be nil, in which
-// case no principal holds any permission. Options such as [UseGrants] wire the rest.
+// case no principal holds any permission. Options such as [UseGrants] and [UseReach] wire the rest;
+// with no [UseReach], the gate's reach resolver is a [DefaultReach] on permits.
 func NewGate(permits Permits, options ...GateOption) *Gate {
 	g := &Gate{permits: permits, defs: map[Ability]Definition{}, types: map[string]TypeOptions{}}
 	for _, o := range options {
 		o(g)
+	}
+	if g.reach == nil {
+		g.reach = defaultReach(permits)
 	}
 	return g
 }
@@ -276,6 +285,10 @@ func (g *Gate) Check(ctx context.Context, principal *Ref, ability Ability, subje
 	}
 	def := g.defs[ability]
 	g.mu.RUnlock()
+	req.reach = g.reach
+	if opts.Reach != nil {
+		req.reach = opts.Reach
+	}
 
 	d, err := g.decide(ctx, req, hooks, registered, opts, def)
 	if err != nil {

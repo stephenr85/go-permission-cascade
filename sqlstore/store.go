@@ -368,6 +368,17 @@ WHERE mr.model_type = ? AND mr.model_id = ? AND `+cond+` ORDER BY r.name`,
 	return names, wrap("roles", err)
 }
 
+// IsMember reports whether principal holds a role assigned in team itself; a role assigned in no
+// team does not count, and neither does an empty team. It implements [cascade.TeamMembership].
+func (s *Store) IsMember(ctx context.Context, principal cascade.Ref, team string) (bool, error) {
+	if team == "" {
+		return false, nil
+	}
+	names, err := s.strings(ctx, `SELECT model_id FROM model_has_roles
+WHERE model_type = ? AND model_id = ? AND `+s.team+` = ? LIMIT 1`, principal.Type, principal.ID, team)
+	return len(names) > 0, wrap("membership", err)
+}
+
 // held is the query for the permission names principal holds in team, directly or through a role.
 func (s *Store) held(principal cascade.Ref, team string, extra string, extraArgs ...any) (string, []any) {
 	dcond, dargs := s.teamCounts("mp."+s.team, team)
@@ -526,4 +537,5 @@ var (
 	_ cascade.Permits          = (*Store)(nil)
 	_ cascade.PermissionLister = (*Store)(nil)
 	_ cascade.GrantSource      = (*Store)(nil)
+	_ cascade.TeamMembership   = (*Store)(nil)
 )

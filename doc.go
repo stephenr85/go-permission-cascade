@@ -24,8 +24,11 @@
 // check's team, resolved nearest-wins from the record up through its containers: at the first
 // level with a grant that covers the ability, a deny beats an allow. An allow covers its ability and
 // those below it, a deny its ability and those above it (manage covers view); view asks for view
-// and every other ability for manage. Nothing on this rung ever refuses what the class, instance or
-// owner rung allowed, or the steward: a deny only withholds what the grants would give.
+// and every other ability for manage. When no grant covers the ability, the record's reach tier
+// ([Visible]) is handed to the gate's [ReachResolver] ([DefaultReach] unless [UseReach] or the
+// type's options name another), which says whom the tier opens the record to. Nothing on this rung
+// ever refuses what the class, instance or owner rung allowed, or the steward: a deny refuses the
+// grants and the tier only. A guest reaches the tier step alone, and only for a persisted record.
 //
 // The package imports only the standard library. Package sqlstore keeps roles, permissions and
 // grants on database/sql (SQLite and PostgreSQL) and implements [Permits] and [GrantSource].
@@ -68,7 +71,10 @@
 //     context; a failure fails the check with an error. Owners and containers are read at most once
 //     per check.
 //   - The reach resolver receives the record, so a tier can depend on the record's team. The
-//     tenant tier opens a record to members of that record's team.
+//     tenant tier opens a record to members of that record's own team ([Teamed]; a role assigned
+//     in that team, not one held in no team), and to every signed-in principal when the record has
+//     no team, which is the PHP meaning. The resolver is asked for view or manage, as in PHP, and
+//     may be chosen per type.
 //   - A listing reads a record's own tier and its direct grants only; tiers and grants inherited
 //     from a container are honoured by the per-record check, not by the listing.
 //   - Out of scope for v1: credential (token) scope, the entitlement resolver, off-table visibility
