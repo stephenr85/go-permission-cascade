@@ -831,3 +831,70 @@ func TestListingColumnsAreCheckedAtRegistration(t *testing.T) {
 		t.Errorf("listing columns %+v, %v", l.Columns, err)
 	}
 }
+
+// --- Integer keys.
+
+// intEnv has tables whose keys and owner ids are integers (BIGINT on PostgreSQL), as most hosts'
+// are, while the store keeps ids as text: a single owner column (counters), a type and id pair
+// (meters) and owners in a join table (tallies).
+func intEnv(t *testing.T, b testdb.Backend) listEnv {
+	t.Helper()
+	e := newListEnv(t, b, nil)
+	n := "INTEGER"
+	if b.Dialect == sqlstore.Postgres {
+		n = "BIGINT"
+	}
+	for _, stmt := range []string{
+		`CREATE TABLE counters (id ` + n + ` PRIMARY KEY, user_id ` + n + `)`,
+		`CREATE TABLE meters (id ` + n + ` PRIMARY KEY, user_type VARCHAR(255), user_id ` + n + `)`,
+		`CREATE TABLE tallies (id ` + n + ` PRIMARY KEY)`,
+		`CREATE TABLE tally_owners (tally_id ` + n + `, tally_type VARCHAR(255), owner_type VARCHAR(255), owner_id ` + n + `)`,
+	} {
+		e.insert(t, stmt)
+	}
+	for typ, cols := range map[string]cascade.ListingColumns{
+		"counter": {Table: "counters", Owner: cascade.OwnerColumns{ID: "user_id", Is: "user"}},
+		"meter":   {Table: "meters", Owner: cascade.OwnerColumns{ID: "user_id", Type: "user_type"}},
+		"tally": {Table: "tallies", Owner: cascade.OwnerColumns{ID: "owner_id", Type: "owner_type",
+			Through: &cascade.OwnerTable{Name: "tally_owners", Record: "tally_id", RecordType: "tally_type"}}},
+	} {
+		must(t, e.gate.Register(cascade.Type(typ), cascade.TypeOptions{Listing: &cols}))
+	}
+	return e
+}
+
+// share allows actor view on rows 3 and 4 of typ, and denies it on rows 1 (owned) and 4.
+func (e listEnv) share(t *testing.T, typ string) {
+	t.Helper()
+	ctx := context.Background()
+	for id, effect := range map[string]cascade.Effect{"3": allowE, "4": allowE} {
+		must(t, e.store.Grant(ctx, cascade.Ref{Type: typ, ID: id}, *actor, viewG, effect))
+	}
+	for _, id := range []string{"1", "4"} {
+		must(t, e.store.Grant(ctx, cascade.Ref{Type: typ, ID: id}, *actor, viewG, denyE))
+	}
+	e.grant(t, actor, team1, typ+".own.view")
+}
+
+// Integer key and owner columns compare with the store's text ids: the allow list, the deny list,
+// a single owner column, a type and id pair, and a join table.
+func TestListingIntegerKeys(t *testing.T) {
+	testdb.Each(t, func(t *testing.T, b testdb.Backend) {
+		e := intEnv(t, b)
+		e.insert(t, `INSERT INTO counters (id, user_id) VALUES (1, 2), (2, 2), (3, 1), (4, 1), (5, 1)`)
+		e.insert(t, `INSERT INTO meters (id, user_type, user_id) VALUES (1, 'user', 2), (2, 'user', 2), (3, 'user', 1), (4, 'user', 1), (5, 'team', 2)`)
+		e.insert(t, `INSERT INTO tallies (id) VALUES (1), (2), (3), (4), (5), (6)`)
+		e.insert(t, `INSERT INTO tally_owners (tally_id, tally_type, owner_type, owner_id) VALUES
+			(1, 'tally', 'user', 2), (2, 'tally', 'user', 2), (2, 'tally', 'user', 1), (3, 'tally', 'user', 1),
+			(5, 'tally', 'team', 2), (6, 'counter', 'user', 2)`)
+		for _, typ := range []string{"counter", "meter", "tally"} {
+			t.Run(typ, func(t *testing.T) {
+				wantIDs(t, e.list(t, team1, actor, typ))
+				e.share(t, typ)
+				// 1 and 2 are actor's own (a deny never hides them), 3 is allowed, 4 allowed and
+				// denied; 5 belongs to a principal of another type with actor's id.
+				wantIDs(t, e.list(t, team1, actor, typ), "1", "2", "3")
+			})
+		}
+	})
+}

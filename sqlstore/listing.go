@@ -22,6 +22,11 @@ func (s *Store) GrantsOnType(ctx context.Context, principal cascade.Ref, team st
 // for PostgreSQL the condition numbers its own from after+1 ($1 when after is 0); for SQLite it
 // writes ? and after is ignored.
 //
+// Keys and owner ids are passed as the text the store keeps, and the database converts them to the
+// column's type: the key and owner columns may be integers (BIGINT on PostgreSQL), text or UUIDs.
+// On PostgreSQL an id that does not convert, such as a non-numeric id against an integer column,
+// makes the host's query fail.
+//
 // Every column name is checked again here; a listing whose columns are not plain identifiers is
 // an error, never rendered. A listing that matches nothing renders "1 = 0" and one that matches
 // everything "1 = 1".
