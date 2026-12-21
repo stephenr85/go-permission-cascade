@@ -71,6 +71,20 @@ type Permits interface {
 	Permits(ctx context.Context, principal Ref, team string, hasTeam bool, name string) (bool, error)
 }
 
+// PermissionLister is a [Permits] that can also list every permission name a principal holds in a
+// team. When the gate's Permits implements it, a check loads those names once and answers every
+// rung from them.
+type PermissionLister interface {
+	PermissionNames(ctx context.Context, principal Ref, team string, hasTeam bool) ([]string, error)
+}
+
+// Owned is a record with owners: one for a single owner column or a type-and-id owner pair, several
+// for a membership list. It is asked only for a persisted record, and may read storage; an error is a
+// failure, never a refusal.
+type Owned interface {
+	CascadeOwners(ctx context.Context) ([]Ref, error)
+}
+
 // PermitsFunc adapts a function to [Permits].
 type PermitsFunc func(ctx context.Context, principal Ref, team string, hasTeam bool, name string) (bool, error)
 

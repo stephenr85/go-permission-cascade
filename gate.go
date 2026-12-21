@@ -104,14 +104,39 @@ type Request struct {
 	HasTeam bool
 
 	permits Permits
+	held    *heldNames
+}
+
+// heldNames is the principal's permission names in the check's team, loaded at most once per check
+// from a [PermissionLister].
+type heldNames struct {
+	loaded bool
+	names  map[string]struct{}
 }
 
 // Holds reports whether the principal holds the permission name in the request's team. A guest
 // holds nothing, and so does every principal when the gate has no [Permits]. This is the one call
-// through which every rung asks about a permission.
+// through which every rung asks about a permission. When the gate's Permits is also a
+// [PermissionLister], the principal's names are loaded once per check and every later Holds in the
+// same check reads them.
 func (r Request) Holds(ctx context.Context, name string) (bool, error) {
 	if r.Principal == nil || r.permits == nil {
 		return false, nil
+	}
+	if lister, ok := r.permits.(PermissionLister); ok && r.held != nil {
+		if !r.held.loaded {
+			names, err := lister.PermissionNames(ctx, *r.Principal, r.Team, r.HasTeam)
+			if err != nil {
+				return false, err
+			}
+			r.held.names = make(map[string]struct{}, len(names))
+			for _, n := range names {
+				r.held.names[n] = struct{}{}
+			}
+			r.held.loaded = true
+		}
+		_, ok := r.held.names[name]
+		return ok, nil
 	}
 	return r.permits.Permits(ctx, *r.Principal, r.Team, r.HasTeam, name)
 }
@@ -135,8 +160,8 @@ func (f PolicyFunc) Decide(ctx context.Context, req Request) (Decision, error) {
 
 // TypeOptions configure a registered type.
 type TypeOptions struct {
-	// Policy answers the standard abilities that Overrides does not name. With no policy, those
-	// abilities are refused.
+	// Policy answers the standard abilities that Overrides does not name. With no policy, the
+	// cascade answers them (see [NewCascade]).
 	Policy Policy
 	// Overrides give literal answers for some of the seven standard abilities, ahead of Policy.
 	// Naming any other ability is an error at registration.
@@ -210,6 +235,9 @@ func (g *Gate) Register(t Typed, opts TypeOptions) error {
 		overrides[a] = v
 	}
 	opts.Overrides = overrides
+	if opts.Policy == nil {
+		opts.Policy = NewCascade(opts)
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if _, dup := g.types[name]; dup {
@@ -224,7 +252,7 @@ func (g *Gate) Register(t Typed, opts TypeOptions) error {
 // when a hook, definition, policy or the [Permits] behind them fails; the decision is then
 // [Forbid] and must not be read as an answer.
 func (g *Gate) Check(ctx context.Context, principal *Ref, ability Ability, subject any) (Decision, error) {
-	req := Request{Principal: principal, Ability: ability, Subject: subject, permits: g.permits}
+	req := Request{Principal: principal, Ability: ability, Subject: subject, permits: g.permits, held: &heldNames{}}
 	req.Team, req.HasTeam = TeamFor(ctx, subject)
 
 	g.mu.RLock()
@@ -260,9 +288,6 @@ func (g *Gate) decide(ctx context.Context, req Request, hooks []Hook, registered
 	if registered && req.Ability.IsStandard() {
 		if v, ok := opts.Overrides[req.Ability]; ok {
 			return Decide(v), nil
-		}
-		if opts.Policy == nil {
-			return Forbid, nil
 		}
 		return opts.Policy.Decide(ctx, req)
 	}

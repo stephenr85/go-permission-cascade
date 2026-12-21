@@ -41,8 +41,8 @@ func (g grants) Permits(_ context.Context, p cascade.Ref, team string, _ bool, n
 	return false, nil
 }
 
-// ownerPolicy stands in for the cascade, which comes in ticket 02: the class permission
-// {type}.{action}, else the record's owner.
+// ownerPolicy is a hand-written policy for the gate's own tests, independent of the cascade: the
+// class permission {type}.{action}, else the record's owner.
 var ownerPolicy = cascade.PolicyFunc(func(ctx context.Context, req cascade.Request) (cascade.Decision, error) {
 	t := cascade.Type(req.Subject.(cascade.Typed).CascadeType())
 	ok, err := req.Holds(ctx, cascade.Name(t, req.Ability.Action()))

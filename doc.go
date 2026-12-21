@@ -8,7 +8,16 @@
 // document.own.update). Whether a principal holds a permission in a team is asked through one seam,
 // [Permits], so a store plugs in without the rules knowing about it.
 //
-// The package imports only the standard library.
+// A type registered without a policy is answered by the cascade ([NewCascade]): the class
+// permission {type}.{action}, then for a persisted record the instance permission
+// {type}.{key}.{action}, then {type}.own.{action} for a record that implements [Owned] and names
+// the principal among its owners. Create asks only {type}.create; viewAny accepts {type}.view or
+// {type}.own.view. A record that is not [Record.Persisted], even with a key already assigned, is
+// answered from class permissions alone and is never asked for its owners. A store that also
+// implements [PermissionLister] is read once per check, however many rungs the check climbs.
+//
+// The package imports only the standard library. Package sqlstore keeps roles and permissions on
+// database/sql (SQLite and PostgreSQL) and implements [Permits].
 //
 // # Principals, records and teams
 //
@@ -33,6 +42,10 @@
 //   - Registering a policy override for an ability outside the seven standard abilities is an
 //     error at registration, as in PHP; registering the same type twice, or defining the same
 //     ability name twice, is also an error, where Laravel silently replaces the first.
+//   - Owners are read through [Owned.CascadeOwners], which takes the check's context and may fail:
+//     a failure to read owners fails the check with an error, where PHP's relation query throws.
+//     One interface covers PHP's three owner shapes (an owner column, a type-and-id pair, an owner
+//     list); an owner matches only when both its type and its id match the principal's.
 //   - Inherent stewardship is one per-type option and governs both the per-record check and the
 //     listing, so an owner's own rows list exactly when their own page opens.
 //   - The reach resolver receives the record, so a tier can depend on the record's team. The
