@@ -95,11 +95,23 @@ func (d *DefaultReach) Grants(ctx context.Context, tier string, ability GrantAbi
 	return false, nil
 }
 
-// ListableTiers implements [ReachResolver]: tenant and platform for a signed-in viewer, none for a
-// guest.
-func (d *DefaultReach) ListableTiers(_ context.Context, viewer *Ref) ([]string, error) {
+// ListableTiers implements [ReachResolver]. A guest lists no tier. A signed-in viewer lists
+// [TierPlatform], and [TierTenant] when the listing runs in no team (see [WithTeam]) or in a team
+// the viewer is a member of, so a listing's tenant rows agree with Grants.
+func (d *DefaultReach) ListableTiers(ctx context.Context, viewer *Ref) ([]string, error) {
 	if viewer == nil {
 		return nil, nil
+	}
+	team, ok := TeamFromContext(ctx)
+	if !ok {
+		return []string{TierTenant, TierPlatform}, nil
+	}
+	if d.Members == nil {
+		return []string{TierPlatform}, nil
+	}
+	member, err := d.Members.IsMember(ctx, *viewer, team)
+	if err != nil || !member {
+		return []string{TierPlatform}, err
 	}
 	return []string{TierTenant, TierPlatform}, nil
 }

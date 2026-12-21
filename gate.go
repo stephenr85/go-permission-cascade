@@ -176,6 +176,9 @@ type TypeOptions struct {
 	// Reach gives this type's reach tiers their meaning; nil means the gate's (see [UseReach] and
 	// [DefaultReach]).
 	Reach ReachResolver
+	// Listing names the columns of the type's table, so [Gate.Listing] can describe what a
+	// principal may list; nil when the type is not listed.
+	Listing *ListingColumns
 }
 
 // ErrRegistration is wrapped by every error [Gate.Register] and [Gate.Define] return.
@@ -250,6 +253,13 @@ func (g *Gate) Register(t Typed, opts TypeOptions) error {
 	}
 	if opts.Stewardship > StewardshipOff {
 		return fmt.Errorf("%w: type %q has an unknown stewardship %d", ErrRegistration, name, opts.Stewardship)
+	}
+	if opts.Listing != nil {
+		cols := *opts.Listing
+		if err := cols.check(); err != nil {
+			return fmt.Errorf("%w: type %q: %v", ErrRegistration, name, err)
+		}
+		opts.Listing = &cols
 	}
 	overrides := make(map[Ability]bool, len(opts.Overrides))
 	for a, v := range opts.Overrides {

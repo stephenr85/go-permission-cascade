@@ -21,6 +21,13 @@
 // grantee type is [RoleGrantee] and its grantee id the role's id, so a principal type must not be
 // named "role". The store is a [cascade.GrantSource]: wire it with [cascade.UseGrants].
 //
+// # Listings
+//
+// The store implements [cascade.TypeGrants], so a gate wired to it can build listings, and
+// [Store.Condition] renders a [cascade.Listing] as a WHERE condition and its arguments on the listed
+// type's table. Every column name in the condition is checked to be a plain identifier; values are
+// always passed as arguments.
+//
 // The store supports SQLite and PostgreSQL. Queries are written with ? placeholders and rebound for
 // PostgreSQL.
 package sqlstore
@@ -168,17 +175,7 @@ func (s *Store) rebind(q string) string {
 	if s.dialect != Postgres {
 		return q
 	}
-	var b strings.Builder
-	n := 0
-	for _, r := range q {
-		if r == '?' {
-			n++
-			b.WriteString("$" + strconv.Itoa(n))
-			continue
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
+	return numbered(q, 0)
 }
 
 func (s *Store) exec(ctx context.Context, q string, args ...any) (sql.Result, error) {
@@ -507,14 +504,20 @@ func (s *Store) GrantsFor(ctx context.Context, principal cascade.Ref, team strin
 		levels[i] = "(g.grantable_type = ? AND g.grantable_id = ?)"
 		args = append(args, r.Type, r.ID)
 	}
+	return s.grants(ctx, "("+strings.Join(levels, " OR ")+")", args, principal, team, hasTeam)
+}
+
+// grants returns the grants matching where (a condition on access_grants g, with its arguments)
+// whose grantee is principal or a role it holds in the team.
+func (s *Store) grants(ctx context.Context, where string, whereArgs []any, principal cascade.Ref, team string, hasTeam bool) ([]cascade.Grant, error) {
 	cond, targs := s.teamCounts("mr."+s.team, teamOf(team, hasTeam))
 	q := `SELECT g.grantable_type, g.grantable_id, g.ability, g.effect FROM access_grants g
-WHERE (` + strings.Join(levels, " OR ") + `)
+WHERE ` + where + `
 AND ((g.grantee_type = ? AND g.grantee_id = ?)
   OR (g.grantee_type = ? AND g.grantee_id IN (
     SELECT CAST(mr.role_id AS VARCHAR(255)) FROM model_has_roles mr
     WHERE mr.model_type = ? AND mr.model_id = ? AND ` + cond + `)))`
-	args = slices.Concat(args, []any{principal.Type, principal.ID, RoleGrantee, principal.Type, principal.ID}, targs)
+	args := slices.Concat(whereArgs, []any{principal.Type, principal.ID, RoleGrantee, principal.Type, principal.ID}, targs)
 	rows, err := s.conn(ctx).QueryContext(ctx, s.rebind(q), args...)
 	if err != nil {
 		return nil, wrap("grants", err)

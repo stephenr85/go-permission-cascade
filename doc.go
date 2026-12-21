@@ -30,6 +30,19 @@
 // ever refuses what the class, instance or owner rung allowed, or the steward: a deny refuses the
 // grants and the tier only. A guest reaches the tier step alone, and only for a persisted record.
 //
+// # Listings
+//
+// [Gate.Listing] answers "which rows of this type may this principal list?" as a [Listing] value,
+// from the [ListingColumns] the type is registered with. It holds every row when the principal
+// holds {type}.view; else the principal's own rows (with {type}.own.view, or as the inherent
+// steward), and the rows whose own tier the [ReachResolver] lists ([ReachResolver.ListableTiers])
+// and that are not marked unlisted, and the rows with a direct allow grant, less the rows with a
+// direct view deny. A deny never hides the principal's own rows. Listings read a record's own tier
+// and its direct grants only: a row shared through its container opens and is not listed, and a
+// deny on a container is not seen, so such a row can be listed and refused when opened. Listings
+// read the grants on the whole type in one query ([TypeGrants]). Package sqlstore renders a listing
+// as a condition for the host's own SELECT ([sqlstore.Store.Condition]).
+//
 // The package imports only the standard library. Package sqlstore keeps roles, permissions and
 // grants on database/sql (SQLite and PostgreSQL) and implements [Permits] and [GrantSource].
 //
@@ -77,6 +90,15 @@
 //     may be chosen per type.
 //   - A listing reads a record's own tier and its direct grants only; tiers and grants inherited
 //     from a container are honoured by the per-record check, not by the listing.
+//   - Grants apply to records that are not [Visible], in the per-record check and in the listing.
+//     This is broader than PHP, which reads grants only for a model with HasVisibility.
+//   - A listing in a team lists the rows of that team and the rows of no team; the rows of another
+//     team, whose roles and grants could refuse them, are left out even when {type}.view is held.
+//     Outside a team, only the rows of no team are listed by tier or grant. An inherent steward's
+//     own rows list in every team, as their pages open in every team.
+//   - A listed column holding NULL counts as listed; PHP lists only rows where it is true.
+//   - {type}.view adds every row to the listing, alongside the principal's own and shared rows,
+//     where PHP returns early; the result is the same when the class permission covers every row.
 //   - Out of scope for v1: credential (token) scope, the entitlement resolver, off-table visibility
 //     records, owner-stamping model hooks, GrantedExplicitly, and a MySQL schema.
 package cascade
