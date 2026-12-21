@@ -74,10 +74,10 @@ func TestNewRefusesABadTeamColumnOrDialect(t *testing.T) {
 }
 
 func TestSchemaUsesTheConfiguredTeamColumn(t *testing.T) {
-	s, err := sqlstore.New(sqlstore.On(nil), sqlstore.Config{Dialect: sqlstore.Postgres, TeamColumn: "firm_id"})
+	s, err := sqlstore.New(sqlstore.On(nil), sqlstore.Config{Dialect: sqlstore.Postgres, TeamColumn: "org_id"})
 	must(t, err)
 	all := strings.Join(s.Schema(), "\n")
-	if strings.Contains(all, "team_id") || !strings.Contains(all, "firm_id") || !strings.Contains(all, "BIGSERIAL") {
+	if strings.Contains(all, "team_id") || !strings.Contains(all, "org_id") || !strings.Contains(all, "BIGSERIAL") {
 		t.Errorf("schema:\n%s", all)
 	}
 }
@@ -172,7 +172,7 @@ func TestRolesListsWhatAPrincipalHoldsInATeam(t *testing.T) {
 // Removing a principal from a team removes every right they held there, and nothing elsewhere.
 func TestRemoveFromTeamRemovesOnlyThatTeamsRights(t *testing.T) {
 	testdb.Each(t, func(t *testing.T, b testdb.Backend) {
-		s, _, _ := newStore(t, b, sqlstore.Config{TeamColumn: "firm_id"})
+		s, _, _ := newStore(t, b, sqlstore.Config{TeamColumn: "org_id"})
 		ctx := context.Background()
 		must(t, s.CreateRole(ctx, "", "editor"))
 		must(t, s.GivePermissionToRole(ctx, "", "editor", "widget.update"))

@@ -151,15 +151,15 @@ func TestPermissionCountsOnlyInItsTeam(t *testing.T) {
 // "uses the configured team foreign key"
 func TestTeamColumnIsConfigurable(t *testing.T) {
 	testdb.Each(t, func(t *testing.T, b testdb.Backend) {
-		e := newEnv(t, b, sqlstore.Config{TeamColumn: "firm_id"})
+		e := newEnv(t, b, sqlstore.Config{TeamColumn: "org_id"})
 		w := widget{id: "a", saved: true}
 		e.grant(t, owner, "1", "widget.update")
 		if !e.allowsIn(t, "1", owner, cascade.Update, w) || e.allowsIn(t, "2", owner, cascade.Update, w) {
 			t.Error("team scoping on a renamed column")
 		}
 		var n int
-		if err := e.db.QueryRow(`SELECT COUNT(*) FROM model_has_permissions WHERE firm_id = '1'`).Scan(&n); err != nil || n != 1 {
-			t.Errorf("the grant should sit in firm_id: n=%d err=%v", n, err)
+		if err := e.db.QueryRow(`SELECT COUNT(*) FROM model_has_permissions WHERE org_id = '1'`).Scan(&n); err != nil || n != 1 {
+			t.Errorf("the grant should sit in org_id: n=%d err=%v", n, err)
 		}
 	})
 }
